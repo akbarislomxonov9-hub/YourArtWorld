@@ -1,0 +1,6 @@
+{
+  "name": "Siz chizgan dunyo",
+  "description": "Biror narsa chizing: har bir shakl tanib olinadi, rang oladi, jonlanadi va 500 ta narsadan biriga aylanib, 150 ta voqeaga boy cheksiz dunyoda yashaydi.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
