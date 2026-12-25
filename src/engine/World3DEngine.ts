@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ActiveEvent, WorldEntity } from '../types/world';
+import { ActiveEvent, SurfacePaintMark, WorldEntity } from '../types/world';
 import { AnimatedRig, buildEntity3D } from './models3d';
 import { buildVastTerrain, groundHeightAt, TerrainRig, WATER_LEVEL } from './terrain3d';
 
@@ -406,15 +406,48 @@ export class World3DEngine {
   }
 
   public recolorEntity(uid: string, hex: string) {
+    this.updateEntityAppearance(uid, { primary: hex });
+  }
+
+  public updateEntityAppearance(uid: string, patch: Partial<WorldEntity>) {
     const node = this.entityMap.get(uid);
     if (!node) return;
-    node.data.primary = hex;
-    node.currentScale = node.targetScale * 0.65; // joyful pop!
+    Object.assign(node.data, patch);
+    node.currentScale = node.targetScale * 0.72; // joyful pop!
     const oldX = node.x;
     const oldZ = node.z;
     this.entitiesGroup.remove(node.root);
     this.entityMap.delete(uid);
     this.addEntity(node.data, oldX, oldZ);
+  }
+
+  public addSurfaceMark(uid: string, mark: SurfacePaintMark) {
+    const node = this.entityMap.get(uid);
+    if (!node) return;
+    const marks = node.data.surfaceMarks || [];
+    marks.push(mark);
+    if (marks.length > 260) marks.shift();
+    node.data.surfaceMarks = marks;
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.max(0.08, mark.size * 0.085), 8, 6),
+      new THREE.MeshStandardMaterial({ color: mark.color, roughness: 0.45 })
+    );
+    dot.position.set(
+      Math.sin(mark.theta) * 0.92,
+      0.65 + mark.ny * 1.9,
+      Math.cos(mark.theta) * 0.92
+    );
+    node.root.add(dot);
+  }
+
+  public focusEntity(uid: string | null) {
+    if (!uid) return;
+    const node = this.entityMap.get(uid);
+    if (!node) return;
+    const gy = node.data.zone === 'sky' ? node.yOffset : groundHeightAt(node.x, node.z);
+    this.controls.target.set(node.x, gy + 1.5, node.z);
+    this.camera.position.set(node.x, gy + 2.8, node.z + 9.5);
+    this.controls.update();
   }
 
   public clearAll() {
@@ -646,7 +679,7 @@ export class World3DEngine {
     }
   };
 
-  public nudgeCamera(panX: number, zoomDelta: number, rotateDelta = 0) {
+  public nudgeCamera(panX: number, zoomDelta: number, rotateDelta = 0, rotatePitch = 0) {
     if (panX !== 0) {
       this.camera.position.x += panX * 3.5;
       this.controls.target.x += panX * 3.5;
@@ -665,7 +698,21 @@ export class World3DEngine {
       offset.applyAxisAngle(this.worldUp, rotateDelta * 0.18);
       this.camera.position.copy(this.controls.target).add(offset);
     }
+    if (rotatePitch !== 0) {
+      const offset = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+      const spherical = new THREE.Spherical().setFromVector3(offset);
+      spherical.phi = THREE.MathUtils.clamp(spherical.phi - rotatePitch * 0.12, 0.18, Math.PI * 0.47);
+      offset.setFromSpherical(spherical);
+      this.camera.position.copy(this.controls.target).add(offset);
+    }
     this.controls.update();
+  }
+
+  public getCameraYaw(): number {
+    return Math.atan2(
+      this.camera.position.x - this.controls.target.x,
+      this.camera.position.z - this.controls.target.z
+    );
   }
 
   public dispose() {

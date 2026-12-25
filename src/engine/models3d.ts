@@ -1859,6 +1859,72 @@ export function buildEntity3D(
   }
 
   const root = built.group;
+  // Apply custom 3D face details (eyes, mouth, blush) when edited by the user
+  if (e.face) {
+    const faceGroup = new THREE.Group();
+    const headPos = new THREE.Vector3(0, 1.95, 1.05);
+    if (built.rig.head) {
+      built.rig.head.add(faceGroup);
+      faceGroup.position.set(0, 0.04, 0.42);
+    } else {
+      faceGroup.position.copy(headPos);
+      root.add(faceGroup);
+    }
+    const cnt = Math.max(1, Math.min(5, e.face.eyeCount));
+    for (let i = 0; i < cnt; i++) {
+      const ox = cnt === 1 ? 0 : (i - (cnt - 1) / 2) * 0.24;
+      const eyeMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(e.face.eyeStyle === 'star' ? 0.12 : 0.1, 10, 8),
+        makeMat('#FFFFFF', { roughness: 0.12 })
+      );
+      eyeMesh.position.set(ox, 0.14, 0.06);
+      const pupil = new THREE.Mesh(
+        new THREE.SphereGeometry(0.058, 8, 8),
+        makeMat(e.face.eyeStyle === 'star' ? '#FACC15' : e.face.eyeColor, { roughness: 0.15 })
+      );
+      pupil.position.set(0, 0, 0.075);
+      eyeMesh.add(pupil);
+      if (e.face.eyeStyle === 'glasses') {
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.02, 6, 16), makeMat('#0F172A'));
+        rim.position.set(0, 0, 0.06);
+        eyeMesh.add(rim);
+      }
+      faceGroup.add(eyeMesh);
+    }
+    const mouth = new THREE.Mesh(
+      e.face.mouthStyle === 'ooh'
+        ? new THREE.SphereGeometry(0.08, 8, 8)
+        : new THREE.BoxGeometry(e.face.mouthStyle === 'teeth' ? 0.34 : 0.26, e.face.mouthStyle === 'open' ? 0.12 : 0.06, 0.08),
+      makeMat(e.face.mouthColor, { roughness: 0.35 })
+    );
+    mouth.position.set(0, -0.14, 0.08);
+    faceGroup.add(mouth);
+    if (e.face.blush) {
+      [-0.3, 0.3].forEach((bx) => {
+        const bl = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), makeMat('#F472B6', { roughness: 0.7 }));
+        bl.scale.set(1.2, 0.7, 0.3);
+        bl.position.set(bx, -0.02, 0.05);
+        faceGroup.add(bl);
+      });
+    }
+  }
+
+  // Render any saved 3D surface paint brushstrokes
+  if (e.surfaceMarks && e.surfaceMarks.length > 0) {
+    e.surfaceMarks.forEach((mark) => {
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(Math.max(0.08, mark.size * 0.085), 8, 6),
+        makeMat(mark.color, { roughness: 0.45 })
+      );
+      dot.position.set(
+        Math.sin(mark.theta) * 0.92,
+        0.65 + mark.ny * 1.9,
+        Math.cos(mark.theta) * 0.92
+      );
+      root.add(dot);
+    });
+  }
+
   root.userData.entityUid = e.uid;
   root.userData.rig = built.rig;
   root.userData.entity = e;

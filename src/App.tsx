@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Brush,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -22,9 +23,10 @@ import { ChoiceOverlay } from './components/ChoiceOverlay';
 import { EventsDrawer } from './components/EventsDrawer';
 import { HandCameraPip } from './components/HandCameraPip';
 import { HandGesturesDrawer } from './components/HandGesturesDrawer';
+import { SurfacePainterPanel } from './components/SurfacePainterPanel';
 import { CATALOG, CATALOG_BY_ID } from './data/catalog';
 import { WORLD_EVENTS } from './data/events';
-import { HAND_GESTURES, HandGestureDef } from './data/handGestures';
+import { HAND_GESTURES } from './data/handGestures';
 import { worldAudio } from './engine/audio';
 import { DrawFingerMode, HandFrameState, HandTrackerEngine } from './engine/handTracker';
 import { analyzeStroke, recognizeStroke } from './engine/recognizer';
@@ -39,6 +41,7 @@ import {
   EventDef,
   PendingStroke,
   Point,
+  SurfacePaintMark,
   WorldEntity,
 } from './types/world';
 
@@ -125,8 +128,14 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [userName, setUserName] = useState('');
   const [webglLost, setWebglLost] = useState(false);
-  const [fallback2D, setFallback2D] = useState(false);
   const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
+
+  // 3D surface painter & face/color studio state
+  const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [selectedVersion, setSelectedVersion] = useState(0);
+  const [surfacePaintActive, setSurfacePaintActive] = useState(false);
+  const [surfaceBrushColor, setSurfaceBrushColor] = useState('#DC2626');
+  const [surfaceBrushSize, setSurfaceBrushSize] = useState(1.6);
 
   // Hand-tracking camera & 50 gestures state
   const [handCamOpen, setHandCamOpen] = useState(false);
@@ -158,9 +167,20 @@ export default function App() {
   const toolRef = useRef<Tool3D>(tool);
   const colorRef = useRef(color);
   const drawFingerModeRef = useRef<DrawFingerMode>(drawFingerMode);
+  const selectedUidRef = useRef<string | null>(selectedUid);
+  const surfacePaintActiveRef = useRef(surfacePaintActive);
+  const surfaceBrushColorRef = useRef(surfaceBrushColor);
+  const surfaceBrushSizeRef = useRef(surfaceBrushSize);
+  const isSurfacePaintingRef = useRef(false);
+  const lastPaintMarkTimeRef = useRef(0);
+
   toolRef.current = tool;
   colorRef.current = color;
   drawFingerModeRef.current = drawFingerMode;
+  selectedUidRef.current = selectedUid;
+  surfacePaintActiveRef.current = surfacePaintActive;
+  surfaceBrushColorRef.current = surfaceBrushColor;
+  surfaceBrushSizeRef.current = surfaceBrushSize;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -194,10 +214,8 @@ export default function App() {
     let engine: WorldEngine;
     try {
       engine = new World3DEngine(mount, () => setWebglLost(true));
-      setFallback2D(false);
     } catch {
       engine = new World2DFallbackEngine(mount);
-      setFallback2D(true);
     }
     engineRef.current = engine;
 
@@ -248,7 +266,74 @@ export default function App() {
         lastSavedAt: Date.now(),
       });
     }
-  }, [entityCount, discoveredIds, triggeredEventIds, userName]);
+  }, [entityCount, discoveredIds, triggeredEventIds, userName, selectedVersion]);
+
+  const paintSurfaceAtScreen = useCallback((screenX: number, screenY: number) => {
+    const uid = selectedUidRef.current;
+    const engine = engineRef.current;
+    if (!uid || !engine) return;
+    const now = performance.now();
+    if (now - lastPaintMarkTimeRef.current < 22) return;
+    lastPaintMarkTimeRef.current = now;
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const dx = (screenX - w * 0.5) / Math.max(120, Math.min(w, h) * 0.24);
+    const dy = (screenY - h * 0.5) / Math.max(120, Math.min(w, h) * 0.28);
+    const clampedDx = Math.max(-1.45, Math.min(1.45, dx));
+    const clampedNy = Math.max(0.06, Math.min(0.95, 0.55 - dy * 0.45));
+
+    const mark: SurfacePaintMark = {
+      theta: engine.getCameraYaw() + clampedDx * 1.15,
+      ny: clampedNy,
+      color: surfaceBrushColorRef.current,
+      size: surfaceBrushSizeRef.current,
+    };
+    engine.addSurfaceMark(uid, mark);
+    const found = entitiesRef.current.find((item) => item.uid === uid);
+    if (found) {
+      const nextMarks = found.surfaceMarks ? [...found.surfaceMarks, mark] : [mark];
+      if (nextMarks.length > 260) nextMarks.shift();
+      found.surfaceMarks = nextMarks;
+    }
+  }, []);
+
+  const updateSelectedEntity = useCallback(
+    (patch: Partial<WorldEntity>) => {
+      const uid = selectedUidRef.current;
+      const engine = engineRef.current;
+      if (!uid || !engine) return;
+      const found = entitiesRef.current.find((item) => item.uid === uid);
+      if (found) {
+        Object.assign(found, patch);
+      }
+      engine.updateEntityAppearance(uid, patch);
+      setSelectedVersion((v) => v + 1);
+    },
+    []
+  );
+
+  const clearSelectedSurfaceMarks = useCallback(() => {
+    const uid = selectedUidRef.current;
+    const engine = engineRef.current;
+    if (!uid || !engine) return;
+    const found = entitiesRef.current.find((item) => item.uid === uid);
+    if (found) {
+      found.surfaceMarks = [];
+    }
+    engine.updateEntityAppearance(uid, { surfaceMarks: [] });
+    setSelectedVersion((v) => v + 1);
+    showToast('Yuzadagi chiziqlar tozalandi');
+  }, [showToast]);
+
+  const openStudioForEntity = useCallback(
+    (uid: string) => {
+      setSelectedUid(uid);
+      setSelectedVersion((v) => v + 1);
+      engineRef.current?.focusEntity(uid);
+    },
+    []
+  );
 
   const finalizeChoice = useCallback(
     (index: number) => {
@@ -314,6 +399,9 @@ export default function App() {
       entitiesRef.current = [...entitiesRef.current, newEntity];
       engine.addEntity(newEntity, newEntity.x, newEntity.z3 ?? 0);
       setEntityCount(entitiesRef.current.length);
+      setSelectedUid(newEntity.uid);
+      setSelectedVersion((v) => v + 1);
+      setSurfacePaintActive(false);
       pendingRef.current = null;
       setPendingUI(null);
 
@@ -542,11 +630,23 @@ export default function App() {
     const x = e.clientX;
     const y = e.clientY;
 
+    // Direct freehand painting onto the selected 3D object's surface
+    if (surfacePaintActiveRef.current && selectedUidRef.current) {
+      isSurfacePaintingRef.current = true;
+      paintSurfaceAtScreen(x, y);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
     if (toolRef.current === 'erase' && engine) {
       const uid = engine.pickEntityUid(x, y);
       if (uid) {
         engine.removeEntity(uid);
         entitiesRef.current = entitiesRef.current.filter((item) => item.uid !== uid);
+        if (selectedUidRef.current === uid) {
+          setSelectedUid(null);
+          setSurfacePaintActive(false);
+        }
         setEntityCount(entitiesRef.current.length);
         worldAudio.playErase();
       }
@@ -559,6 +659,8 @@ export default function App() {
         engine.recolorEntity(uid, colorRef.current);
         const found = entitiesRef.current.find((item) => item.uid === uid);
         if (found) {
+          found.primary = colorRef.current;
+          setSelectedVersion((v) => v + 1);
           worldAudio.playBloom();
           worldAudio.playEntity(found.sound, found.defId || 5);
           showToast(`${found.name} rangi o‘zgartirildi`);
@@ -578,6 +680,10 @@ export default function App() {
   };
 
   const handleOverlayPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (isSurfacePaintingRef.current && surfacePaintActiveRef.current && selectedUidRef.current) {
+      paintSurfaceAtScreen(e.clientX, e.clientY);
+      return;
+    }
     if (!isDrawingRef.current || toolRef.current !== 'draw') return;
     const pts = drawingPtsRef.current;
     const last = pts[pts.length - 1];
@@ -587,16 +693,22 @@ export default function App() {
   };
 
   const handleOverlayPointerUp = () => {
+    if (isSurfacePaintingRef.current) {
+      isSurfacePaintingRef.current = false;
+      setSelectedVersion((v) => v + 1);
+      return;
+    }
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
     const pts = drawingPtsRef.current;
     drawingPtsRef.current = [];
     if (pts.length < 3) {
-      // Tap on existing 3D creature to hear its voice!
+      // Tap on existing 3D creature to focus, open 3D studio & hear its voice!
       if (pts.length > 0 && engineRef.current) {
         const uid = engineRef.current.pickEntityUid(pts[0].x, pts[0].y);
         const found = uid ? entitiesRef.current.find((i) => i.uid === uid) : undefined;
         if (found) {
+          openStudioForEntity(found.uid);
           worldAudio.playEntity(found.sound, found.defId || 5);
           showToast(`${found.name}: ${found.behavior}`);
         }
@@ -647,6 +759,8 @@ export default function App() {
     pendingRef.current = null;
     clearSavedWorld();
     setEntityCount(0);
+    setSelectedUid(null);
+    setSurfacePaintActive(false);
     setPendingUI(null);
     setActiveEventUI(null);
     setDiscoveredIds(new Set());
@@ -933,9 +1047,13 @@ export default function App() {
         width: state.brushWidth,
       };
 
-      // Live air-drawing with THUMB (or index / pinch)!
+      // Hand 1 live drawing: either paints straight onto selected 3D surface OR air-draws a new auto-3D entity!
       if (state.hasHand && state.isDrawingPose) {
-        if (!handWasDrawingRef.current) {
+        if (surfacePaintActiveRef.current && selectedUidRef.current) {
+          paintSurfaceAtScreen(state.cursorX, state.cursorY);
+          handWasDrawingRef.current = false;
+          handStrokePtsRef.current = [];
+        } else if (!handWasDrawingRef.current) {
           handWasDrawingRef.current = true;
           handStrokePtsRef.current = [{ x: state.cursorX, y: state.cursorY }];
           if (pendingRef.current && pendingRef.current.phase === 'choosing') {
@@ -957,9 +1075,19 @@ export default function App() {
         }
       }
 
-      // Smooth two-hand zoom & open-palm pan
-      if (state.panDeltaX !== 0 || state.zoomDelta !== 0) {
-        engineRef.current?.nudgeCamera(state.panDeltaX * 0.45, state.zoomDelta * 0.65, 0);
+      // Simultaneous 2-hand 3D sculpting: Hand 2 rotates the 3D world/object while Hand 1 draws!
+      if (
+        state.panDeltaX !== 0 ||
+        state.zoomDelta !== 0 ||
+        state.orbitDeltaYaw !== 0 ||
+        state.orbitDeltaPitch !== 0
+      ) {
+        engineRef.current?.nudgeCamera(
+          state.panDeltaX * 0.45,
+          state.zoomDelta * 0.65,
+          state.orbitDeltaYaw,
+          state.orbitDeltaPitch
+        );
       }
 
       // Trigger non-continuous hand gesture actions automatically!
@@ -974,7 +1102,7 @@ export default function App() {
         executeHandGesture(state.detectedGestureCode, state.cursorX, state.cursorY);
       }
     },
-    [commitPointsAsStroke, executeHandGesture, finalizeChoice]
+    [commitPointsAsStroke, executeHandGesture, finalizeChoice, paintSurfaceAtScreen]
   );
 
   const handleMountHandCamera = useCallback(
@@ -1030,6 +1158,11 @@ export default function App() {
     });
   };
 
+  const selectedEntity = selectedUid
+    ? entitiesRef.current.find((e) => e.uid === selectedUid) || null
+    : null;
+  void selectedVersion;
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#DCEEFF] select-none">
       {/* Isolated WebGL 3D Mount Container */}
@@ -1043,9 +1176,9 @@ export default function App() {
         onPointerUp={handleOverlayPointerUp}
         onPointerCancel={handleOverlayPointerUp}
         className={`world-canvas absolute inset-0 w-full h-full z-10 ${
-          tool === 'orbit'
+          tool === 'orbit' && !surfacePaintActive
             ? 'pointer-events-none'
-            : tool === 'erase'
+            : tool === 'erase' && !surfacePaintActive
             ? 'cursor-cell'
             : 'cursor-crosshair'
         }`}
@@ -1076,15 +1209,36 @@ export default function App() {
       <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-center justify-between px-4 sm:px-6 py-3.5">
         <div className="pointer-events-auto bg-white/90 border border-stone-200/80 rounded-xl px-3.5 py-2 shadow-sm flex items-baseline gap-2.5">
           <span className="font-display text-base font-semibold text-stone-900 whitespace-nowrap">
-            {fallback2D ? 'Siz chizgan dunyo' : 'Siz chizgan dunyo 3D'}
+            Siz chizgan dunyo 3D
           </span>
           <span className="text-[11px] text-stone-500 tabular-nums whitespace-nowrap hidden sm:inline">
             {discoveredIds.size}/500 · {triggeredEventIds.size}/150
-            {fallback2D ? ' · 2D rejim' : ''}
           </span>
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedUid) {
+                setSelectedUid(null);
+                setSurfacePaintActive(false);
+              } else if (entitiesRef.current.length > 0) {
+                const latest = entitiesRef.current[entitiesRef.current.length - 1];
+                openStudioForEntity(latest.uid);
+              } else {
+                showToast('Avval biror narsa chizing!');
+              }
+            }}
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-xl shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              selectedEntity
+                ? 'bg-amber-500 text-stone-950 border-amber-600 hover:bg-amber-400'
+                : 'bg-white/92 text-stone-800 border-stone-200 hover:bg-white'
+            }`}
+          >
+            <Brush className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">3D ustaxona</span>
+          </button>
           <button
             type="button"
             onClick={toggleHandCamera}
@@ -1340,6 +1494,29 @@ export default function App() {
         onMountElements={handleMountHandCamera}
         onClose={closeHandCamera}
       />
+
+      {/* 3D Surface Painter & Eye/Mouth/Color Studio */}
+      {selectedEntity && (
+        <SurfacePainterPanel
+          entity={selectedEntity}
+          paintActive={surfacePaintActive}
+          brushColor={surfaceBrushColor}
+          brushSize={surfaceBrushSize}
+          onTogglePaintActive={(active) => {
+            setSurfacePaintActive(active);
+            if (active) engineRef.current?.focusEntity(selectedEntity.uid);
+          }}
+          onChangeBrushColor={setSurfaceBrushColor}
+          onChangeBrushSize={setSurfaceBrushSize}
+          onUpdateEntity={updateSelectedEntity}
+          onClearMarks={clearSelectedSurfaceMarks}
+          onRotateBy={(dyaw) => engineRef.current?.nudgeCamera(0, 0, dyaw, 0)}
+          onClose={() => {
+            setSelectedUid(null);
+            setSurfacePaintActive(false);
+          }}
+        />
+      )}
 
       {/* Drawers for all 500 Entities, 150 Events & 50 Hand Functions */}
       <HandGesturesDrawer

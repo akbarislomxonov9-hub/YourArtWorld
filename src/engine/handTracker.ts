@@ -14,6 +14,8 @@ export interface HandFrameState {
   detectedGestureLabel: string;
   panDeltaX: number; // -1..1 when panning with open palm
   zoomDelta: number; // -1..1 when zooming with two hands
+  orbitDeltaYaw: number; // second hand rotates 3D world/object left/right
+  orbitDeltaPitch: number; // second hand rotates 3D world/object up/down
   rawThumbX: number;
   rawThumbY: number;
 }
@@ -52,6 +54,8 @@ export class HandTrackerEngine {
   private smoothY = window.innerHeight / 2;
   private prevPalmX: number | null = null;
   private prevTwoHandDist: number | null = null;
+  private prevHand2X: number | null = null;
+  private prevHand2Y: number | null = null;
   private drawFingerMode: DrawFingerMode = 'thumb';
   private lastEmitTime = 0;
   private onFrame: (state: HandFrameState) => void;
@@ -169,9 +173,10 @@ export class HandTrackerEngine {
 
   private drawSkeleton(ctx: CanvasRenderingContext2D, w: number, h: number, hands: NormalizedLandmark[][]) {
     ctx.clearRect(0, 0, w, h);
-    for (const lm of hands) {
-      // Bones
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.82)';
+    hands.forEach((lm, handIdx) => {
+      const isSecond = handIdx === 1;
+      // Hand 1 (draw) = gold/amber, Hand 2 (rotate 3D) = cyan/turquoise
+      ctx.strokeStyle = isSecond ? 'rgba(56, 189, 248, 0.88)' : 'rgba(251, 191, 36, 0.86)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       for (const [a, b] of HAND_CONNECTIONS) {
@@ -184,7 +189,6 @@ export class HandTrackerEngine {
       }
       ctx.stroke();
 
-      // Joints
       lm.forEach((p, idx) => {
         const x = (1 - p.x) * w;
         const y = p.y * h;
@@ -192,10 +196,16 @@ export class HandTrackerEngine {
         const isIndexTip = idx === 8;
         ctx.beginPath();
         ctx.arc(x, y, isThumbTip ? 5.5 : isIndexTip ? 4.5 : 2.3, 0, Math.PI * 2);
-        ctx.fillStyle = isThumbTip ? '#F59E0B' : isIndexTip ? '#38BDF8' : '#FFFFFF';
+        ctx.fillStyle = isSecond
+          ? '#38BDF8'
+          : isThumbTip
+          ? '#F59E0B'
+          : isIndexTip
+          ? '#38BDF8'
+          : '#FFFFFF';
         ctx.fill();
       });
-    }
+    });
   }
 
   private classify(hands: NormalizedLandmark[][]): HandFrameState {
@@ -231,9 +241,12 @@ export class HandTrackerEngine {
     this.smoothX = this.smoothX + (rawX - this.smoothX) * 0.36;
     this.smoothY = this.smoothY + (rawY - this.smoothY) * 0.36;
 
-    // Two-hand gestures (clap, zoom, celebration, frame PNG, double wrist cross)
+    // Two-hand simultaneous 3D sculpting:
+    // Hand 2 rotates 3D world/object in yaw & pitch WHILE Hand 1 keeps drawing!
     let panDeltaX = 0;
     let zoomDelta = 0;
+    let orbitDeltaYaw = 0;
+    let orbitDeltaPitch = 0;
     let detectedGestureCode: string | null = null;
     let detectedGestureLabel = 'Qo‘l aniqlandi';
 
@@ -252,17 +265,27 @@ export class HandTrackerEngine {
       } else if (dist(indexTip, lm2[8]) < 0.09 && dist(thumbTip, lm2[4]) < 0.09) {
         detectedGestureCode = 'two_hand_circle';
         detectedGestureLabel = 'Ikki qo‘l doira — Quyosh/Oy';
-      } else if (this.prevTwoHandDist !== null) {
-        const dd = dCenters - this.prevTwoHandDist;
-        if (Math.abs(dd) > 0.012) {
-          zoomDelta = Math.max(-1, Math.min(1, dd * 12));
-          detectedGestureCode = dd > 0 ? 'zoom_in' : 'zoom_out';
-          detectedGestureLabel = dd > 0 ? 'Yaqinlashtirish' : 'Uzoqlashtirish';
+      } else {
+        // Compute continuous 2nd-hand 3D orbit deltas!
+        const h2x = lm2[9].x;
+        const h2y = lm2[9].y;
+        if (this.prevHand2X !== null && this.prevHand2Y !== null) {
+          const dx2 = h2x - this.prevHand2X;
+          const dy2 = h2y - this.prevHand2Y;
+          if (Math.abs(dx2) > 0.004 || Math.abs(dy2) > 0.004) {
+            orbitDeltaYaw = dx2 * 18; // mirrored left/right spin
+            orbitDeltaPitch = -dy2 * 12;
+            detectedGestureLabel = '2-qo‘l: 3D burish · 1-qo‘l: chizish';
+          }
         }
+        this.prevHand2X = h2x;
+        this.prevHand2Y = h2y;
       }
       this.prevTwoHandDist = dCenters;
     } else {
       this.prevTwoHandDist = null;
+      this.prevHand2X = null;
+      this.prevHand2Y = null;
     }
 
     // Single-hand pose classification
@@ -377,6 +400,8 @@ export class HandTrackerEngine {
       detectedGestureLabel,
       panDeltaX,
       zoomDelta,
+      orbitDeltaYaw,
+      orbitDeltaPitch,
       rawThumbX: (1 - thumbTip.x) * vw,
       rawThumbY: thumbTip.y * vh,
     };
@@ -429,6 +454,8 @@ export class HandTrackerEngine {
               detectedGestureLabel: 'Qo‘lingizni kameraga ko‘rsating',
               panDeltaX: 0,
               zoomDelta: 0,
+              orbitDeltaYaw: 0,
+              orbitDeltaPitch: 0,
               rawThumbX: this.smoothX,
               rawThumbY: this.smoothY,
             });

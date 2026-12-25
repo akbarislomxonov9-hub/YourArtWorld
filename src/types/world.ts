@@ -175,6 +175,25 @@ export interface MysteryDNA {
   height: number;
 }
 
+export type EyeStyle = 'round' | 'happy' | 'fierce' | 'sleepy' | 'star' | 'glasses';
+export type MouthStyle = 'smile' | 'open' | 'teeth' | 'ooh' | 'beak' | 'serious';
+
+export interface SurfacePaintMark {
+  theta: number; // azimuth around object (-PI..PI)
+  ny: number; // vertical fraction (0..1)
+  color: string;
+  size: number;
+}
+
+export interface FaceConfig {
+  eyeStyle: EyeStyle;
+  eyeCount: number; // 1..5
+  eyeColor: string;
+  mouthStyle: MouthStyle;
+  mouthColor: string;
+  blush?: boolean;
+}
+
 export interface WorldEntity {
   uid: string;
   /** 1..500 for catalog entities, 0 for custom mystery creature */
@@ -204,6 +223,8 @@ export interface WorldEntity {
   speech?: { text: string; until: number };
   mystery?: MysteryDNA;
   customStroke?: Point[]; // original drawn stroke normalized
+  face?: FaceConfig;
+  surfaceMarks?: SurfacePaintMark[];
 }
 
 export type EventGroupId = 'weather' | 'life' | 'nature' | 'city' | 'magic';
